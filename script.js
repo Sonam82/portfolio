@@ -58,27 +58,58 @@ if (toggle && nav) {
   });
 }
 
-// Project Category Filtering
-const filterBtns = document.querySelectorAll('.filter-btn');
-const projectCards = document.querySelectorAll('.project-card');
+// Category tabs and the project carousel share the same visible cards.
+const track = document.querySelector('.project-list');
+const filters = [...document.querySelectorAll('.filter-btn')];
+const cards = [...track.querySelectorAll('.project-card')];
+const previous = document.querySelector('#projects-prev');
+const next = document.querySelector('#projects-next');
+const range = document.querySelector('#projects-range');
+const mobileTrack = matchMedia('(max-width: 600px)');
+let matching = cards;
 
-filterBtns.forEach(btn => {
-  btn.addEventListener('click', () => {
-    filterBtns.forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    const filter = btn.dataset.filter;
+function pitch() {
+  return matching[0].getBoundingClientRect().width + parseFloat(getComputedStyle(track).columnGap);
+}
 
-    projectCards.forEach(card => {
-      const cat = card.dataset.category || '';
-      if (filter === 'all' || cat === filter) {
-        card.classList.remove('is-hidden');
-        requestAnimationFrame(() => card.classList.add('visible'));
-      } else {
-        card.classList.add('is-hidden');
-      }
+function updateControls() {
+  const first = Math.max(0, Math.round(track.scrollLeft / pitch()));
+  const last = Math.min(matching.length, first + (mobileTrack.matches ? 1 : 2));
+  const label = first + 1 === last ? String(last) : (first + 1) + '–' + last;
+  const status = label + ' of ' + matching.length;
+  if (range.textContent !== status) range.textContent = status;
+  previous.disabled = track.scrollLeft < 2;
+  next.disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 2;
+}
+
+function moveProjects(direction) {
+  const step = mobileTrack.matches ? 1 : 2;
+  const target = Math.round(track.scrollLeft / pitch()) + direction * step;
+  track.scrollTo({left: target * pitch(), behavior: reduceMotion ? 'instant' : 'smooth'});
+}
+
+previous.addEventListener('click', () => moveProjects(-1));
+next.addEventListener('click', () => moveProjects(1));
+track.addEventListener('scroll', updateControls, {passive: true});
+new ResizeObserver(updateControls).observe(track);
+filters.forEach(button => {
+  button.setAttribute('aria-controls', track.id);
+  button.setAttribute('aria-pressed', String(button.classList.contains('active')));
+  button.addEventListener('click', () => {
+    filters.forEach(tab => {
+      tab.classList.toggle('active', tab === button);
+      tab.setAttribute('aria-pressed', String(tab === button));
     });
+    matching = cards.filter(card => button.dataset.filter === 'all' || card.dataset.category === button.dataset.filter);
+    cards.forEach(card => {
+      card.classList.toggle('is-hidden', !matching.includes(card));
+      if (matching.includes(card)) card.classList.add('visible');
+    });
+    track.scrollTo({left: 0, behavior: 'instant'});
+    updateControls();
   });
 });
+updateControls();
 
 // Custom Cursor & Magnetic Interactions
 if (!reduceMotion && matchMedia('(pointer:fine)').matches) {
@@ -141,3 +172,45 @@ if (!reduceMotion && matchMedia('(pointer:fine)').matches) {
     }
   }, { passive: true });
 }
+
+// Keep the grid lightweight: fetch footage only after a visitor previews a card.
+const motionPreview = matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)');
+let dismissPreview;
+document.querySelectorAll('.film-cover').forEach(cover => {
+  const link = cover.closest('a');
+  const poster = cover.querySelector('img');
+  let film;
+  let timer;
+  function stop() {
+    clearTimeout(timer);
+    if (!film) return;
+    film.pause();
+    film.removeAttribute('src');
+    film.load();
+    film.remove();
+    film = undefined;
+  }
+  function start() {
+    if (!motionPreview.matches) return;
+    dismissPreview?.();
+    dismissPreview = stop;
+    timer = setTimeout(() => {
+      film = document.createElement('video');
+      film.muted = true;
+      film.playsInline = true;
+      film.setAttribute('aria-hidden', 'true');
+      film.poster = poster.src;
+      film.src = poster.src.replace(/\.jpg$/, '.webm');
+      cover.insertBefore(film, cover.lastElementChild);
+      film.play().catch(stop);
+    }, 350);
+  }
+  link.addEventListener('pointerenter', start);
+  link.addEventListener('pointerleave', stop);
+  link.addEventListener('focus', start);
+  link.addEventListener('blur', stop);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) dismissPreview?.();
+});
+motionPreview.addEventListener('change', () => dismissPreview?.());
